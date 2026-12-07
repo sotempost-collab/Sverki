@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Сверка актов</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="match.js"></script>
+  <script defer src="ui.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="frame bar-content">
+      <a class="brand" href="./" aria-label="Сверка актов, начало"><span aria-hidden="true">≋</span> Сверка актов</a>
+      <button id="demo" class="button subtle" type="button">Загрузить пример</button>
+    </div>
+  </header>
+  <main class="frame">
+    <section class="intro">
+      <h1>Сверка актов</h1>
+      <p>Загрузите два акта, проверьте операции и сформируйте протокол.</p>
+    </section>
+
+    <section aria-labelledby="acts-title">
+      <div class="section-title"><h2 id="acts-title">Акты для сверки</h2><span class="muted">PDF, Excel (.xlsx), Word (.docx)</span></div>
+      <div id="acts" class="acts"></div>
+      <div class="actionbar">
+        <label class="check"><input id="check-date" type="checkbox" checked> Сверять даты документов</label>
+        <button id="compare" class="button primary" type="button" disabled>Сверить акты <span aria-hidden="true">→</span></button>
+      </div>
+      <p class="feedback" id="comparison-feedback" role="status"></p>
+    </section>
+
+    <section id="results" class="section" aria-labelledby="results-title">
+      <div class="section-title"><h2 id="results-title">Результаты сверки</h2><span id="result-count" class="muted"></span></div>
+      <div id="results-body" class="panel empty">Здесь появятся совпадения, расхождения и строки, которые нужно проверить.</div>
+    </section>
+
+    <section id="protocol-section" class="section" aria-labelledby="protocol-title">
+      <div class="section-title"><h2 id="protocol-title">Протокол</h2></div>
+      <div class="panel protocol">
+        <div class="protocol-actions">
+          <label class="report-note">Общий комментарий
+            <textarea id="general-note" rows="2" maxlength="1500" placeholder="Например, пояснение для поставщика"></textarea>
+          </label>
+          <button id="make-report" class="button primary" type="button" disabled>Сформировать протокол</button>
+        </div>
+        <div id="report" hidden></div>
+        <div id="report-actions" class="report-actions" hidden>
+          <button id="print" class="button secondary" type="button">Печать / Сохранить PDF</button>
+        </div>
+      </div>
+    </section>
+  </main>
+  <template id="act-template">
+    <article class="panel act">
+      <div class="act-heading"><span class="doc-icon" aria-hidden="true"></span><h3></h3></div>
+      <div class="drop">
+        <input type="file" accept=".pdf,.xlsx,.docx" hidden>
+        <button class="button secondary choose" type="button">Выбрать файл</button>
+        <span class="drop-hint">или перетащите его сюда</span>
+      </div>
+      <p class="file-status" role="status" hidden></p>
+      <div class="warnings" hidden></div>
+      <div class="editor" hidden></div>
+      <div class="act-footer"><button class="button link add" type="button">+ Добавить строку</button><span class="row-count muted"></span></div>
+    </article>
+  </template>
+</body>
+</html>

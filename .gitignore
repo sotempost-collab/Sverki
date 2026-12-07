@@ -1,0 +1,11 @@
+/runtime/
+/.venv/
+__pycache__/
+*.py[cod]
+/test-output/
+*.pdf
+*.xlsx
+*.xls
+*.docx
+*.doc
+.env
