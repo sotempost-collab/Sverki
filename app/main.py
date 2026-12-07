@@ -9,7 +9,10 @@ from pathlib import Path
 from urllib.parse import unquote
 from wsgiref.simple_server import WSGIRequestHandler, make_server
 
-from .importer import read_act
+if __package__:
+    from app.importer import read_act
+else:
+    from importer import read_act
 
 
 ROOT = Path(__file__).resolve().parent
@@ -83,8 +86,17 @@ def open_window(url):
 def run():
     parser = argparse.ArgumentParser()
     parser.add_argument("--desktop", action="store_true")
-    parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--port", type=int)
     args = parser.parse_args()
+
+    if not args.desktop and not __package__:
+        # Some hosting builders launch this file directly and provide a port.
+        port = args.port if args.port is not None else int(os.environ.get("PORT") or "8000")
+        with make_server("0.0.0.0", port, application, handler_class=QuietHandler) as server:
+            print(f"Listening on 0.0.0.0:{server.server_port}", flush=True)
+            server.serve_forever()
+        return
+
     touched = time.monotonic()
 
     def local_application(env, start):
@@ -94,7 +106,8 @@ def run():
         touched = time.monotonic()
         return application(env, start)
 
-    with make_server("127.0.0.1", args.port, local_application, handler_class=QuietHandler) as server:
+    with make_server("127.0.0.1", args.port if args.port is not None else 0, local_application,
+                     handler_class=QuietHandler) as server:
         url = f"http://127.0.0.1:{server.server_port}/"
         if not args.desktop:
             print(url, flush=True)
