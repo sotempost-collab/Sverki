@@ -8,5 +8,5 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt "gunicorn>=23,<26"
 COPY app ./app
 USER 10001:10001
-EXPOSE 8000
-CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "2", "--timeout", "180", "app.main:application"]
+EXPOSE 8080
+CMD ["sh", "-c", "exec gunicorn --bind \"0.0.0.0:${PORT:-8080}\" --workers 2 --timeout 180 app.main:application"]
