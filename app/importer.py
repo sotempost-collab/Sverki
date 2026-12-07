@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import zipfile
+from collections import Counter
 from contextlib import closing
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -16,7 +17,8 @@ DATE = re.compile(r"(?<!\d)(\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4})(?
 AMOUNT = r"[+-]?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[,.]\d{1,2})?"
 AMOUNT_CELL = re.compile(rf"^(?:\(({AMOUNT})\)|({AMOUNT}))\s*(?:₽|руб\.?)?$", re.I)
 DOC_NUMBER = re.compile(r"(?:№|номер\s*[:№]?|(?<!\w)N[оo]?(?:\s+|[:.]))\s*([0-9A-Za-zА-Яа-яЁё][\w./–-]*)", re.I)
-OPERATION = re.compile(r"реализац|поступлен|накладн|плат[её]ж|сч[её]т|упд|оплата|операци|документ|акт\b|возврат|корректировк|отгрузк|списан", re.I)
+PAREN_NUMBER = re.compile(r"\(\s*(?:№\s*)?([0-9A-Za-zА-Яа-яЁё][\w./–-]*)\s+от\s+(?=\d{1,4}[./-]\d{1,2})", re.I)
+OPERATION = re.compile(r"реализац|приход|продаж|поступлен|накладн|плат[её]ж|сч[её]т|упд|оплата|операци|документ|акт\b|возврат|корректировк|отгрузк|списан", re.I)
 TOTAL = re.compile(r"\b(?:итого|всего|оборот[ы]?|сальдо|задолженность)\b", re.I)
 MAX_ROWS = 10000
 MAX_PAGES = 100
@@ -64,8 +66,10 @@ def field_name(value):
         return "date"
     if re.match(r"сумма\b|стоимость\b|сумма документа", value) and len(value) < 45:
         return "amount"
-    if value in ("дебет", "кредит"):
-        return value
+    if value in ("дебет", "долг организации"):
+        return "дебет"
+    if value in ("кредит", "долг контрагента"):
+        return "кредит"
     if re.match(r"комментар|примечан", value) and len(value) < 35:
         return "comment"
     if re.match(r"(?:первичный |расчетный )?документ|наименование документа|содержание операции|операция", value) and len(value) < 35:
@@ -74,13 +78,13 @@ def field_name(value):
 
 
 def number_from(value):
-    match = DOC_NUMBER.search(value)
+    match = DOC_NUMBER.search(value) or PAREN_NUMBER.search(value)
     if match:
         return match[1].rstrip(".,")
     if re.fullmatch(r"[A-Za-zА-Яа-яЁё0-9._/\-–]+", value) and any(char.isdigit() for char in value):
         return value
-    match = re.search(r"\b([A-Za-zА-Яа-яЁё0-9][\w/-]*\d[\w/-]*)\s+(?:от\b|по\b)", value, re.I)
-    return match[1] if match else ""
+    match = re.search(r"(?<![\w./-])([A-Za-zА-Яа-яЁё0-9][\w/-]*\d[\w/-]*|\d)\s+от\b", value, re.I)
+    return match[1] if match and not DATE.fullmatch(match[1]) else ""
 
 
 def parse_groups(groups):
@@ -136,7 +140,7 @@ def parse_groups(groups):
                     continue
                 amounts = [parsed for cell in cells if cell != number and (parsed := parse_amount(cell))]
                 if not amounts:
-                    tail = DATE.sub(" ", DOC_NUMBER.sub(" ", merged))
+                    tail = DATE.sub(" ", DOC_NUMBER.sub(" ", PAREN_NUMBER.sub(" ", merged)))
                     amounts = [parse_amount(match[0]) for match in re.finditer(rf"(?<![\w./-]){AMOUNT}(?![\w./-])", tail)
                                if match[0] != number and ("," in match[0] or "." in match[0])]
                 amounts = [value for value in amounts if value]
@@ -203,9 +207,9 @@ def docx_groups(data):
         yield "Текст Word", paragraphs
 
 
-def put_in_rows(items):
+def group_pdf_lines(items):
     if not items:
-        return []
+        return [], 0
     height = median(item[3] for item in items)
     lines = []
     for item in sorted(items, key=lambda item: (item[0], item[1])):
@@ -213,18 +217,44 @@ def put_in_rows(items):
             lines.append([item])
         else:
             lines[-1].append(item)
-    result = []
-    for line in lines:
-        cells, right = [], None
-        for _, left, end, size, text in sorted(line, key=lambda item: item[1]):
-            gap = left - right if right is not None else None
-            if gap is None or gap > max(9, height * 1.15):
-                cells.append(text)
-            else:
-                cells[-1] += (" " if gap > max(1.2, size * .29) and not cells[-1].endswith(" ") else "") + text
-            right = max(right or end, end)
-        result.append([cell.strip() for cell in cells if cell.strip()])
-    return result
+    return lines, height
+
+
+def pdf_cells(line, height):
+    cells, right = [], None
+    for _, left, end, size, word in sorted(line, key=lambda item: item[1]):
+        gap = left - right if right is not None else None
+        if gap is None or gap > max(9, height * 1.15):
+            cells.append((left, word))
+        else:
+            start, value = cells[-1]
+            space = " " if gap > max(1.2, size * .29) and not value.endswith(" ") else ""
+            cells[-1] = (start, value + space + word)
+        right = max(right or end, end)
+    return [(left, value.strip()) for left, value in cells if value.strip()]
+
+
+def put_in_rows(items):
+    lines, height = group_pdf_lines(items)
+    positioned = [pdf_cells(line, height) for line in lines]
+    split = None
+    for index, row in enumerate(positioned):
+        labels = [field_name(value) for _, value in row]
+        dates = [left for (left, _), field in zip(row, labels) if field == "date"]
+        if len(dates) < 2 or sum(field in ("document", "number") for field in labels) < 2:
+            continue
+        starts = [later[0][0] for later in positioned[index + 1:index + 20]
+                  if later and DATE.match(later[0][1])]
+        first_date_start = median(starts) if starts else dates[0]
+        split = dates[1] + first_date_start - dates[0] - max(1, height * .16)
+        break
+    if split is not None:
+        # Split the glyphs before merging cells, so a credit amount next to the
+        # other block's date stays in the first block.
+        first = [pdf_cells((item for item in line if item[1] < split), height) for line in lines]
+        second = [pdf_cells((item for item in line if item[1] >= split), height) for line in lines]
+        return tuple([[value for _, value in row] for row in block] for block in (first, second))
+    return ([[value for _, value in row] for row in positioned],)
 
 
 def pdf_text_items(page):
@@ -280,8 +310,21 @@ def pdf_groups(data, warnings):
                         warnings.append(f"Страница {index} обработана OCR. Проверьте номера, даты и суммы.")
                     else:
                         warnings.append(f"Страница {index} не содержит читаемого текста. Загрузите текстовый PDF или внесите строки вручную.")
-                # Text rows can omit blanks. Keep the cell boundaries without applying fixed column offsets.
-                yield f"Страница {index}", enumerate(put_in_rows(items), 1)
+                source = f"Страница {index}"
+                first, *other_blocks = put_in_rows(items)
+                if other_blocks:
+                    second = other_blocks[0]
+                    first_records, _ = parse_groups([(source, enumerate(first, 1))])
+                    second_records, _ = parse_groups([(source, enumerate(second, 1))])
+                    if second_records and not first_records:
+                        first = second
+                    elif second_records:
+                        first_totals = Counter((row["number"].casefold(), row["amount"]) for row in first_records)
+                        second_totals = Counter((row["number"].casefold(), row["amount"]) for row in second_records)
+                        if first_totals != second_totals:
+                            warnings.append(f"{source} — два блока операций различаются. Импортирован левый блок. "
+                                            "Проверьте его по оригиналу.")
+                yield source, enumerate(first, 1)
 
 
 def read_act(name, data):
